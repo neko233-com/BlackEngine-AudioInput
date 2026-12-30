@@ -94,3 +94,61 @@ fn GenerationAdvanceInvalidatesOldCaptureAndWipes(){
     AssertEq(next.ReadInto(registry,AudioInput.CaptureRoute(),out),1);AssertEq(Crypto.HexEncode(out),"02000300");
     Assert(next.Stop(registry));Assert(next.Close(registry));
 }
+
+@Test
+fn BoundedRingStress2048BlocksAndIndependentCursors(){
+    const registry=MediaDevices.CreateMockDeviceRegistry(701,Identity("stress-mic",1),2);
+    const lease=registry.Grant();const format=Format();
+    const input=AudioInput.Open(registry,lease,format,4,16);
+    Assert(input.Ready());Assert(input.Start(registry));Assert(input.SetMonitor(registry,true));Assert(input.SetSend(registry,true));
+    const pcm=Bytes.New(4);const out=Bytes.New(4);
+    const routes=[AudioInput.MonitorRoute(),AudioInput.SendRoute(),AudioInput.CaptureRoute()];
+    AssertEq(input.CapacityBlocks(),4);AssertEq(input.RingBytes(),16);
+    for batch in 0..256{
+        for j in 0..8{
+            const seq=(batch*8+j+1) as int64;
+            pcm[0]=(seq%256) as int32;pcm[1]=((seq/256)%256) as int32;pcm[2]=17;pcm[3]=239;
+            const block=new MediaDevices.AudioBlock{Format:format,TimestampNanoseconds:seq*1000,Sequence:seq,Bytes:pcm};
+            Assert(input.Offer(registry,block));
+            Assert(input.BufferedBlocks()<=4);AssertEq(input.RingBytes(),16);
+        }
+        // Read independently by route (direct cursor, no scan), preserving all
+        // remaining blocks even when another route consumes them first.
+        for r in 0..routes.Len(){
+            for j in 4..8{
+                const seq=(batch*8+j+1) as int64;
+                AssertEq(input.ReadInto(registry,routes.Get(r),out),1);
+                AssertEq(input.LastReadSequence(),seq);AssertEq(input.LastReadTimestamp(),seq*1000);
+                AssertEq(out[0] as int32,(seq%256) as int32);AssertEq(out[1] as int32,((seq/256)%256) as int32);
+                AssertEq(out[2] as int32,17);AssertEq(out[3] as int32,239);
+            }
+            AssertEq(input.ReadInto(registry,routes.Get(r),out),0);
+        }
+        AssertEq(input.BufferedBlocks(),0);
+    }
+    AssertEq(input.Accepted(),2048);AssertEq(input.HighWaterBlocks(),4);AssertEq(input.Overrun(),1024);
+    AssertEq(input.CaptureDropped(),1024);AssertEq(input.MonitorDropped(),1024);AssertEq(input.SendDropped(),1024);
+    Assert(input.Close(registry));AssertEq(input.BufferedBlocks(),0);AssertEq(input.HighWaterBlocks(),4);
+}
+@Test
+fn SlowRouteDoesNotDelayFastRouteAndDisableReclaims(){
+    const registry=MediaDevices.CreateMockDeviceRegistry(702,Identity("slow-monitor",1),2);
+    const lease=registry.Grant();const format=Format();
+    const input=AudioInput.Open(registry,lease,format,3,12);
+    Assert(input.Ready());Assert(input.Start(registry));Assert(input.SetMonitor(registry,true));
+    const out=Bytes.New(4);const pcm=Bytes.New(4);
+    for i in 0..8{
+        const seq=(i+1) as int64;pcm[0]=i+1;
+        const block=new MediaDevices.AudioBlock{Format:format,TimestampNanoseconds:seq*1000,Sequence:seq,Bytes:pcm};
+        Assert(input.Offer(registry,block));AssertEq(input.ReadInto(registry,AudioInput.CaptureRoute(),out),1);
+        AssertEq(out[0] as int32,i+1);AssertEq(input.LastReadSequence(),seq);
+    }
+    AssertEq(input.BufferedBlocks(),3);AssertEq(input.HighWaterBlocks(),3);
+    AssertEq(input.CaptureDropped(),0);AssertEq(input.MonitorDropped(),5);AssertEq(input.SendDropped(),0);
+    Assert(input.SetMonitor(registry,false));AssertEq(input.BufferedBlocks(),0);
+    Assert(input.SetMonitor(registry,true));AssertEq(input.ReadInto(registry,AudioInput.MonitorRoute(),out),0);
+    Assert(input.Offer(registry,Block(9000,9,"09000a00")));
+    AssertEq(input.ReadInto(registry,AudioInput.MonitorRoute(),out),1);AssertEq(Crypto.HexEncode(out),"09000a00");
+    AssertEq(input.ReadInto(registry,AudioInput.CaptureRoute(),out),1);AssertEq(input.BufferedBlocks(),0);
+    Assert(input.Close(registry));
+}

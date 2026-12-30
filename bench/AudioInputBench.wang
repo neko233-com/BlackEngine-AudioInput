@@ -1,0 +1,48 @@
+import "../src/AudioInput.wang" as AudioInput;
+import MediaDevices;
+
+fn Sort(samples:List<int64>){
+    // Fixed64 sample insertion sort outside timed region, no extra storage.
+    for i in 1..samples.Len(){
+        const value=samples.Get(i);var at=i;
+        while(at>0&&samples.Get(at-1)>value){samples.Set(at,samples.Get(at-1));at-=1;}
+        samples.Set(at,value);
+    }
+}
+fn Run(capacity:int32,owner:int64){
+    const device=new MediaDevices.DeviceIdentity{Provider:"mock-bench",Identifier:"input",Generation:1};
+    const registry=MediaDevices.CreateMockDeviceRegistry(owner,device,2);const lease=registry.Grant();
+    const format=new MediaDevices.AudioFormat{SampleRate:48000,Channels:1,SampleFormat:1,FramesPerBlock:480,ByteCount:960};
+    const controller=AudioInput.Open(registry,lease,format,capacity,capacity*960);
+    Assert(controller.Ready()&&controller.Start(registry)&&controller.SetMonitor(registry,true)&&controller.SetSend(registry,true));
+    const pcm=Bytes.New(960);const out=Bytes.New(960);const timings:List<int64> = List.New();
+    for i in 0..64{timings.Push(0);}
+    var seq:int64=0;
+    // Exactly 32 warmup blocks, not measured.
+    for j in 0..32{
+        seq+=1;
+        const block=new MediaDevices.AudioBlock{Format:format,TimestampNanoseconds:seq*10000000,Sequence:seq,Bytes:pcm};
+        Assert(controller.Offer(registry,block));
+        AssertEq(controller.ReadInto(registry,AudioInput.CaptureRoute(),out),1);
+        AssertEq(controller.ReadInto(registry,AudioInput.MonitorRoute(),out),1);
+        AssertEq(controller.ReadInto(registry,AudioInput.SendRoute(),out),1);
+    }
+    for sample in 0..64{
+        const start=Time.NowUs();
+        for j in 0..32{
+            seq+=1;
+            const block=new MediaDevices.AudioBlock{Format:format,TimestampNanoseconds:seq*10000000,Sequence:seq,Bytes:pcm};
+            Assert(controller.Offer(registry,block));
+            AssertEq(controller.ReadInto(registry,AudioInput.CaptureRoute(),out),1);
+            AssertEq(controller.ReadInto(registry,AudioInput.MonitorRoute(),out),1);
+            AssertEq(controller.ReadInto(registry,AudioInput.SendRoute(),out),1);
+        }
+        const stop=Time.NowUs();Assert(stop>=start);timings.Set(sample,stop-start);
+    }
+    AssertEq(controller.Accepted(),2080);AssertEq(controller.Overrun(),0);AssertEq(controller.HighWaterBlocks(),1);
+    AssertEq(controller.RingBytes(),capacity*960);Sort(timings);
+    Io.Println("input capacity="+ToString(capacity)+" frames=480 samples=64 blocks_per_batch=32 operations_per_block=4");
+    Io.Println("batch_us p50="+ToString(timings.Get(31))+" p95="+ToString(timings.Get(60))+" p99="+ToString(timings.Get(63)));
+    Assert(controller.Close(registry));
+}
+fn main(){Run(4,9101);Run(256,9102);}
