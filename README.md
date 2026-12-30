@@ -19,7 +19,7 @@ mixer rules. No coupling to user hardware or TeamVoice transmission.
 - Fixed 1–256 blocks and caller byte cap prechecked; ring and timestamp/sequence arrays preallocated. Independent monotonic route cursors index the next slot directly; no hot-path scan, list shifting, or per-route PCM copy at admission. No explicit hot-path allocation in source; actual runtime allocation/real-time proof pending. No lock-free/thread-safe claim; calls must be owner-serialized.
 
 Public development source/test checkpoint. Exact MediaDevices dependency is pinned in
-wang.lock at 9a021a215c1fdf8f62587f57bd18a16006e601a3; current compiler execution pending. No release tag. Real OS typed CWANG=0 providers require independent consent/OS
+wang.lock at b6382d4ef02edff874bf79375434615fb938dcb7; current compiler execution pending. No release tag. Real OS typed CWANG=0 providers require independent consent/OS
 validation. Future adapter must integrate Duplex consent and TeamVoice authenticated grants
 as separate downstream authority, not treat a monitor/send bit as transport authorization.
 
