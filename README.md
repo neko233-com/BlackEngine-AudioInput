@@ -19,7 +19,7 @@ mixer rules. No coupling to user hardware or TeamVoice transmission.
 - Fixed 1–256 blocks and caller byte cap prechecked; ring and timestamp/sequence arrays preallocated. Independent monotonic route cursors index the next slot directly; no hot-path scan, list shifting, or per-route PCM copy at admission. No explicit hot-path allocation in source; actual runtime allocation/real-time proof pending. No lock-free/thread-safe claim; calls must be owner-serialized.
 
 Public development source/test checkpoint. Exact MediaDevices dependency is pinned in
-wang.lock at b6382d4ef02edff874bf79375434615fb938dcb7; current compiler execution pending. No release tag. Real OS typed CWANG=0 providers require independent consent/OS
+wang.lock at b6382d4ef02edff874bf79375434615fb938dcb7. No module release tag. Real OS typed CWANG=0 providers require independent consent/OS
 validation. Future adapter must integrate Duplex consent and TeamVoice authenticated grants
 as separate downstream authority, not treat a monitor/send bit as transport authorization.
 
@@ -28,14 +28,13 @@ check. Every effect independently checks the owner registry. The controller poli
 requires strictly increasing timestamps (shared registry allows nondecreasing).
 The checked-in v3 dependency pin is authored from the exact public source/schema;
 materialize it without update and verify lock bytes unchanged on qualification.
-No source/VM/native test result is claimed until the applicable official compiler passes.
+The exact source checkpoint now has a scoped [official Mac ARM64 qualification](docs/Official1011.md): strict ownership passed and Source/WBC/native each passed 5/5 tests (15 executions). Other targets, benchmark and physical devices remain unqualified.
 
 Performance checkpoint: direct O(1) queue metadata push/read after Open; copying/wiping
 remains linear in negotiated block bytes. Read advances one cursor, so it reclaims at most
 one block. Route-disable/pause/stop/close are bounded control-time wipes. HighWaterBlocks,
 CapacityBlocks and RingBytes report logical queue occupancy/storage only, not process heap.
-See [performance and provider acceptance](docs/Performance.md) for 2048-block source tests,
-monotonic batch benchmark source and pending real allocation/latency proof.
+See [performance and provider acceptance](docs/Performance.md) for 2048-block deterministic stress tests and monotonic batch benchmark source. Actual allocator/latency and benchmark measurements remain pending.
 
 MediaDevices now exposes seven readonly descriptor/payload classes, not exported
 wide/reference value structs. This controller reconstructs its own exact session/device

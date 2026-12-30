@@ -1,7 +1,6 @@
 # AudioInput performance and future provider acceptance
 
-Scope: source-checkpoint only; tests and benchmark not yet compiled/executed on a qualified
-official compiler. No microphone, speaker, device clock, measured performance or RT claim.
+Scope: exact official Mac ARM64 Source/WBC/native functional tests each 5/5 pass (including deterministic stress), see [qualification](Official1011.md). Benchmark is still unexecuted; no microphone, speaker, device clock, measured performance or RT claim.
 
 ## Queue invariants and work bounds
 One PCM slab, sequence/timestamp arrays, absolute first/next positions,
