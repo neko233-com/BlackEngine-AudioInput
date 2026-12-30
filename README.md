@@ -1,21 +1,31 @@
-# BlackEngine-AudioInput
+# BlackEngine-AudioInput — development source checkpoint
 
-English | [简体中文](README-CN.md)
+English | [中文](README-CN.md)
 
-Optional BlackEngine audio input extension, independently versioned, MIT licensed.
+Pure serial synthetic PCM capture controller for BlackEngine, separate package version 0.1.0.
+No microphone enumeration/activation, permission prompts, callbacks or networking. MediaDevices
+MockDeviceRegistry is explicit mock authority only, not OS authorization.
 
-**Status: documentation-only initial repository.** No microphone capture provider, compiled
-library or production API is published yet.
+Initial negotiated scope: PCM16 little-endian, 48 kHz, mono, exact caller frames per block.
+Matches the existing BlackEngine Duplex mono input boundary; the caller explicitly converts
+copied bytes to signed int16-range samples for Duplex and retains voice authorization and
+mixer rules. No coupling to user hardware or TeamVoice transmission.
 
-The first planned implementation is a pure Wang bounded synthetic PCM16 little-endian
-48 kHz mono capture controller, with exact MediaDevices owner/device-generation/session
-validation, monotonic timestamps and sequence, preallocated ring, whole-block overrun
-accounting, and independent capture/monitor/send routes. Monitor and send default off;
-enabling a route must not replay earlier frames. No implicit device access or transport.
+- Open(registry, lease, format, capacityBlocks, maxRingBytes) gets a fresh owner session after exact direction/permission and format/ring bounds; inspect Ready/Error.
+- Start/Pause/Stop/Close are serialized owner-generation lifecycle operations. Pause/stop/close wipe queued PCM and disable routes. Revocation checked before each effect; next same-owner operation clears retired session's private ring. Foreign owner calls reject without modifying controller or caller destination. Ready is cached local status, not current OS permission. Owner namespace IDs must be unique in a mock.
+- Offer(registry, AudioBlock) checks exact format/byte count, strictly increasing timestamp and positive increasing sequence, and shared registry acceptance cursor. Time is supplied by caller, not capture clock. Ring full drops oldest whole block and counts each pending route lost.
+- SetMonitor/SetSend default false; only live Started session can opt in. Enabling never includes older blocks, disabling clears outstanding route bits. Capture is independent explicit local consumer. No implicit monitor/relay.
+- ReadInto(registry, route, preallocatedBytes): 1 exact copied block, 0 no route block, -1 invalid/denied. Only 1 writes destination and updates LastReadTimestamp/Sequence. Read does not consume other route claims. Caller owns previous output and must honor status. Once copied, controller cannot revoke caller copies.
+- Fixed 1–256 blocks and caller byte cap prechecked; ring and metadata preallocated, scans bounded by capacity. No explicit hot-path allocation in source; actual runtime allocation/real-time proof pending. No lock-free/thread-safe claim; calls must be owner-serialized.
 
-Real microphone permission, device enumeration and typed native WASAPI/Core Audio
-providers are separate post-language-release work. The future stock path must meet
-CWANG=0, avoid obsolete raw-pointer bridges, and qualify each actual target independently.
+Public development source/test checkpoint. Exact MediaDevices dependency is pinned in
+wang.lock at 24c23a4da590147d5b7b30aed601d0f12dae8fc9; current compiler execution pending. No release tag. Real OS typed CWANG=0 providers require independent consent/OS
+validation. Future adapter must integrate Duplex consent and TeamVoice authenticated grants
+as separate downstream authority, not treat a monitor/send bit as transport authorization.
 
-Development starts against the verified public MediaDevices dependency and official
-Wang compiler. No release tag until actual strict and synthetic lifecycle tests pass.
+Readiness/counter/consent getters are local controller snapshots, not a live authority
+check. Every effect independently checks the owner registry. The controller policy
+requires strictly increasing timestamps (shared registry allows nondecreasing).
+The checked-in v3 dependency pin is authored from the exact public source/schema;
+materialize it without update and verify lock bytes unchanged on qualification.
+No source/VM/native test result is claimed until the applicable official compiler passes.

@@ -1,0 +1,96 @@
+import "../src/AudioInput.wang" as AudioInput;
+import MediaDevices;
+
+fn Identity(id:string,generation:int64)->MediaDevices.DeviceIdentity{
+    return new MediaDevices.DeviceIdentity{Provider:"mock-audio",Identifier:id,Generation:generation};
+}
+fn Format()->MediaDevices.AudioFormat{
+    return new MediaDevices.AudioFormat{SampleRate:48000,Channels:1,SampleFormat:1,FramesPerBlock:2,ByteCount:4};
+}
+fn Block(time:int64,sequence:int64,hex:string)->MediaDevices.AudioBlock{
+    return new MediaDevices.AudioBlock{Format:Format(),TimestampNanoseconds:time,Sequence:sequence,Bytes:Crypto.HexDecodeBytes(hex)};
+}
+@Test
+fn ConsentIsIndependentNonretroactiveAndOverrunDropsOldest(){
+    const registry=MediaDevices.CreateMockDeviceRegistry(101,Identity("mic-a",1),2);
+    const lease=registry.Grant();
+    const input=AudioInput.Open(registry,lease,Format(),2,8);
+    Assert(input.Ready());Assert(input.Start(registry));
+    Assert(!input.Monitoring()&&!input.Sending());AssertEq(input.BlockBytes(),4);
+    Assert(input.Offer(registry,Block(0,1,"0100ffff")));
+    Assert(input.SetMonitor(registry,true));
+    Assert(input.Offer(registry,Block(100,2,"0080ff7f")));
+    Assert(input.SetSend(registry,true));
+    Assert(input.Offer(registry,Block(200,3,"02000300")));
+    AssertEq(input.Overrun(),1);AssertEq(input.CaptureDropped(),1);AssertEq(input.MonitorDropped(),0);AssertEq(input.SendDropped(),0);
+    const out=Bytes.New(4);
+    AssertEq(input.ReadInto(registry,AudioInput.MonitorRoute(),out),1);AssertEq(Crypto.HexEncode(out),"0080ff7f");
+    AssertEq(input.LastReadSequence(),2);AssertEq(input.LastReadTimestamp(),100);
+    AssertEq(input.ReadInto(registry,AudioInput.SendRoute(),out),1);AssertEq(Crypto.HexEncode(out),"02000300");
+    AssertEq(input.ReadInto(registry,AudioInput.SendRoute(),out),0);
+    AssertEq(input.ReadInto(registry,AudioInput.CaptureRoute(),out),1);AssertEq(Crypto.HexEncode(out),"0080ff7f");
+    AssertEq(input.ReadInto(registry,AudioInput.CaptureRoute(),out),1);AssertEq(Crypto.HexEncode(out),"02000300");
+    AssertEq(input.ReadInto(registry,AudioInput.MonitorRoute(),out),1);AssertEq(Crypto.HexEncode(out),"02000300");
+    AssertEq(input.BufferedBlocks(),0);
+    Assert(input.Offer(registry,Block(300,4,"04000500")));
+    Assert(input.SetMonitor(registry,false));Assert(input.SetSend(registry,false));
+    Assert(input.SetMonitor(registry,true));Assert(input.SetSend(registry,true));
+    AssertEq(input.ReadInto(registry,AudioInput.MonitorRoute(),out),0);
+    AssertEq(input.ReadInto(registry,AudioInput.SendRoute(),out),0);
+    AssertEq(input.ReadInto(registry,AudioInput.CaptureRoute(),out),1);AssertEq(Crypto.HexEncode(out),"04000500");
+    AssertEq(input.Accepted(),4);Assert(input.Close(registry));Assert(!input.Ready());
+}
+@Test
+fn InvalidForeignRevokeAndNewSessionCannotReplay(){
+    const registry=MediaDevices.CreateMockDeviceRegistry(201,Identity("mic",3),2);
+    const foreign=MediaDevices.CreateMockDeviceRegistry(202,Identity("mic",3),2);
+    const output=MediaDevices.CreateMockDeviceRegistry(203,Identity("speaker",3),3);
+    const lease=registry.Grant();const outLease=output.Grant();
+    Assert(!AudioInput.Open(output,outLease,Format(),2,8).Ready());
+    Assert(!AudioInput.Open(registry,lease,Format(),2,7).Ready());
+    const input=AudioInput.Open(registry,lease,Format(),2,8);
+    Assert(input.Ready());Assert(input.Start(registry));
+    Assert(!input.Start(registry));Assert(input.SetSend(registry,true));
+    Assert(input.Offer(registry,Block(100,1,"01000200")));
+    Assert(!input.Offer(registry,Block(100,2,"03000400")));
+    Assert(!input.Offer(registry,Block(101,1,"03000400")));
+    Assert(!input.Offer(registry,Block(101,2,"0300")));
+    AssertEq(input.Rejected(),3);AssertEq(input.BufferedBlocks(),1);
+    const destination=Crypto.HexDecodeBytes("aaaaaaaa");
+    AssertEq(input.ReadInto(foreign,AudioInput.SendRoute(),destination),-1);
+    AssertEq(Crypto.HexEncode(destination),"aaaaaaaa");AssertEq(input.BufferedBlocks(),1);
+    Assert(!input.Close(foreign));Assert(input.Ready());
+    Assert(input.Pause(registry));AssertEq(input.BufferedBlocks(),0);
+    Assert(input.Start(registry));Assert(!input.Monitoring()&&!input.Sending());
+    Assert(!input.Offer(registry,Block(100,1,"01000200")));
+    Assert(input.Offer(registry,Block(101,2,"05000600")));
+    Assert(registry.Revoke(lease));
+    AssertEq(input.ReadInto(registry,AudioInput.CaptureRoute(),destination),-1);
+    AssertEq(Crypto.HexEncode(destination),"aaaaaaaa");AssertEq(input.BufferedBlocks(),0);Assert(!input.Ready());
+    const replacement=registry.Grant();
+    const next=AudioInput.Open(registry,replacement,Format(),1,4);
+    Assert(next.Ready());Assert(next.Start(registry));
+    Assert(next.Offer(registry,Block(0,1,"07000800")));
+    AssertEq(next.ReadInto(registry,AudioInput.CaptureRoute(),destination),1);
+    AssertEq(Crypto.HexEncode(destination),"07000800");
+    Assert(!input.Close(registry));Assert(next.Close(registry));
+}
+
+@Test
+fn GenerationAdvanceInvalidatesOldCaptureAndWipes(){
+    const registry=MediaDevices.CreateMockDeviceRegistry(501,Identity("mic-generation",4),2);
+    const lease=registry.Grant();
+    const old=AudioInput.Open(registry,lease,Format(),1,4);
+    Assert(old.Ready());Assert(old.Start(registry));
+    Assert(old.Offer(registry,Block(0,1,"0100ffff")));
+    Assert(registry.AdvanceGeneration());
+    const out=Crypto.HexDecodeBytes("aaaaaaaa");
+    AssertEq(old.ReadInto(registry,AudioInput.CaptureRoute(),out),-1);
+    AssertEq(Crypto.HexEncode(out),"aaaaaaaa");Assert(!old.Ready());AssertEq(old.BufferedBlocks(),0);
+    Assert(!AudioInput.Open(registry,lease,Format(),1,4).Ready());
+    const freshLease=registry.Grant();AssertEq(freshLease.Device.Generation,5);
+    const next=AudioInput.Open(registry,freshLease,Format(),1,4);
+    Assert(next.Ready());Assert(next.Start(registry));Assert(next.Offer(registry,Block(0,1,"02000300")));
+    AssertEq(next.ReadInto(registry,AudioInput.CaptureRoute(),out),1);AssertEq(Crypto.HexEncode(out),"02000300");
+    Assert(next.Stop(registry));Assert(next.Close(registry));
+}
